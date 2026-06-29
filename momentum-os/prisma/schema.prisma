@@ -1,0 +1,158 @@
+// Momentum OS — database schema
+// Core layer is framework-agnostic. The Eisenhower/2-min fields live directly
+// on Task because they're cheap booleans every task can carry; anything
+// heavier (Feynman boards, premortems, journaling) goes through
+// FrameworkEntry's jsonb payload instead of new tables — see Phase 2 notes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String?
+  planTier     PlanTier @default(FREE)
+  timezone     String   @default("UTC")
+  createdAt    DateTime @default(now())
+
+  tasks          Task[]
+  focusSessions  FocusSession[]
+  frameworkEntries FrameworkEntry[]
+  coachMemory    AiCoachMemory[]
+  aiInteractions AiInteraction[]
+
+  @@map("users")
+}
+
+enum PlanTier {
+  FREE
+  PRO
+  PEAK
+  TEAM
+}
+
+model Task {
+  id          String     @id @default(uuid())
+  userId      String
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  status      TaskStatus @default(OPEN)
+
+  // Eisenhower Matrix — nullable, only set once the user applies the framework
+  urgency     Int?       // 1 = not urgent, 2 = urgent
+  importance  Int?       // 1 = not important, 2 = important
+
+  // 2-Minute Rule
+  estimatedMinutes Int?
+
+  dueAt        DateTime?
+  createdAt    DateTime  @default(now())
+  completedAt  DateTime?
+
+  focusSessions FocusSession[]
+  frameworkEntries FrameworkEntry[]
+
+  @@index([userId, status])
+  @@map("tasks")
+}
+
+enum TaskStatus {
+  OPEN
+  DONE
+  ARCHIVED
+}
+
+model FocusSession {
+  id              String      @id @default(uuid())
+  userId          String
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  taskId          String?
+  task            Task?       @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  type            SessionType
+  plannedMinutes  Int?
+  actualMinutes   Int?
+  startedAt       DateTime
+  endedAt         DateTime?
+  interrupted     Boolean     @default(false)
+
+  @@index([userId, startedAt])
+  @@map("focus_sessions")
+}
+
+enum SessionType {
+  POMODORO
+  DEEP_WORK
+  FIVE_SECOND_LAUNCH
+}
+
+// Registry of frameworks — lets v2 frameworks be added via a data row,
+// not a migration. enabledTiers gates access by plan.
+model FrameworkDefinition {
+  key          String   @id
+  name         String
+  engine       Engine
+  enabledTiers PlanTier[]
+
+  entries FrameworkEntry[]
+
+  @@map("framework_definitions")
+}
+
+enum Engine {
+  ACTION
+  FOCUS
+  LEARNING
+  STRATEGIC
+  GROWTH
+}
+
+// Generic extensible store for any framework beyond v1's core four.
+model FrameworkEntry {
+  id            String              @id @default(uuid())
+  userId        String
+  user          User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  frameworkKey  String
+  framework     FrameworkDefinition @relation(fields: [frameworkKey], references: [key])
+  taskId        String?
+  task          Task?               @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  payload       Json
+  createdAt     DateTime            @default(now())
+
+  @@index([userId, frameworkKey])
+  @@map("framework_entries")
+}
+
+model AiCoachMemory {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  summary   String
+  source    MemorySource
+  createdAt DateTime @default(now())
+
+  @@map("ai_coach_memory")
+}
+
+enum MemorySource {
+  WEEKLY_REPORT
+  CHECKIN
+  PATTERN_DETECTED
+}
+
+model AiInteraction {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userMessage String?
+  aiResponse  String?
+  actionTaken Json?
+  createdAt   DateTime @default(now())
+
+  @@map("ai_interactions")
+}
